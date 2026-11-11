@@ -49,12 +49,18 @@ export default function BirthdayWishes() {
   const load = async () => {
     if (!isBackendConfigured) return;
     setLoadState('loading');
-    try {
-      const data = await fetchWishes();
-      setWishes(Array.isArray(data?.wishes) ? data.wishes : []);
-      setLoadState('idle');
-    } catch {
-      setLoadState('error');
+    // The free-tier server sleeps when idle and fails fast while waking (~30-60s),
+    // so keep the skeleton up and retry quietly before showing "Try again".
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const data = await fetchWishes();
+        setWishes(Array.isArray(data?.wishes) ? data.wishes : []);
+        setLoadState('idle');
+        return;
+      } catch {
+        if (attempt >= 8) return setLoadState('error');
+        await new Promise((r) => setTimeout(r, 5000));
+      }
     }
   };
 
