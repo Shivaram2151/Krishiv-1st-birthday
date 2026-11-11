@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collage Editor</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", system-ui, sans-serif; background: #f3e9da; color: #4a2a10;
+         display: flex; gap: 20px; padding: 16px; flex-wrap: wrap; justify-content: center; }
+  #wrap { height: calc(100vh - 32px); max-width: 100%; }
+  canvas { height: 100%; max-width: 100%; object-fit: contain; display: block; border-radius: 12px;
+           box-shadow: 0 8px 30px #0003; touch-action: none; cursor: grab; }
+  aside { width: 300px; display: flex; flex-direction: column; gap: 10px; }
+  h2 { margin: 4px 0; font-size: 18px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+  input[type=text] { padding: 8px; border: 1px solid #d6b98d; border-radius: 8px; font: inherit; }
+  input[type=range] { width: 100%; }
+  button { padding: 10px; border: 0; border-radius: 8px; background: #7a3e12; color: #fff; font: 600 14px inherit; cursor: pointer; }
+  button.alt { background: #c8902e; }
+  .box { background: #fff8ee; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .hint { font-size: 12px; color: #8a6a4a; }
+  @media (max-width: 700px) { #wrap { height: auto; width: 100%; } canvas { width: 100%; height: auto; } aside { width: 100%; } }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="1080" height="1920"></canvas></div>
+<aside>
+  <h2>Collage editor</h2>
+  <label>Template
+    <select id="tpl" style="padding:8px;border:1px solid #d6b98d;border-radius:8px;font:inherit">
+    </select>
+  </label>
+  <div class="box">
+    <button class="alt" id="bgBtn">Upload background image…</button>
+    <button class="alt" id="bgClear">Remove background image</button>
+    <span class="hint">Your image stays as the background on every template until you remove it</span>
+    <label style="flex-direction:row;align-items:center;gap:8px">Background colour <input id="bgCol" type="color" value="#fff6e9"></label>
+    <span class="hint">Replaces the template background · changing template resets it</span>
+    <label>Background pattern
+      <select id="pat" style="padding:8px;border:1px solid #d6b98d;border-radius:8px;font:inherit">
+        <option value="teddy">Teddy bears</option><option value="toys">Toys</option>
+        <option value="bokeh">Soft bokeh</option><option value="sunburst">Sunburst rays</option><option value="stars">Stars</option>
+        <option value="crowns">Little crowns</option><option value="hearts">Hearts</option><option value="clouds">Clouds</option>
+        <option value="balloons">Balloons</option><option value="confetti">Confetti</option><option value="waves">Waves</option>
+        <option value="zigzag">Zigzag</option><option value="checks">Checks</option><option value="dots">Polka dots</option>
+        <option value="stripes">Stripes</option><option value="sparkle">Sparkles</option><option value="">None (plain)</option>
+      </select>
+    </label>
+    <label>Background image: lighten ↔ darken <input id="dim" type="range" min="-0.8" max="0.8" step="0.01" value="0"></label>
+    <input id="bgFile" type="file" accept="image/*" hidden>
+  </div>
+  <div class="box">
+    <b id="sel">Click a photo to select it</b>
+    <span class="hint">Drag to move the photo · scroll or use the slider to zoom</span>
+    <label>Zoom <input id="zoom" type="range" min="1" max="3" step="0.01" value="1"></label>
+    <button class="alt" id="replace">Replace photo…</button>
+    <button class="alt" id="reset">Reset this photo</button>
+    <input id="file" type="file" accept="image/*" hidden>
+  </div>
+  <div class="box">
+    <label>Top line <input type="text" data-k="title"></label>
+    <label>Name <input type="text" data-k="name"></label>
+    <label>Tagline <input type="text" data-k="tag"></label>
+    <label>Footer <input type="text" data-k="footer"></label>
+    <label>Date <input type="text" data-k="date"></label>
+  </div>
+  <label style="flex-direction:row;align-items:center;gap:8px"><input id="cap" type="checkbox" checked> Leave space below for WhatsApp caption</label>
+  <button id="dl">Download JPG</button>
+</aside>
+<script>
+const W = 1080, H = 1920;
+const text = { title: 'Happy 1st Birthday', name: 'Sri Krishiv', tag: '12 months  ·  12 smiles  ·  1 little prince',
+               footer: 'Our Little Prince Turns One', date: '10 Nov 2026' };
+const c = document.getElementById('c'), d = c.getContext('2d');
+
+// 12 photos shared by every template; index 11 = 1 year (big photo)
+const photos = Array.from({ length: 12 }, (_, i) => {
+  const p = { label: `Month ${i+1}`, zoom: 1, ox: .5, oy: i < 11 ? .35 : .7, img: new Image() };   // month 12: face sits low in the frame
+  p.img.onload = draw;
+  p.img.src = `assets/gallery/month-${String(i+1).padStart(2,'0')}.jpg`;
+  return p;
+});
+
+// ---------- layouts ----------
+// Everything lives between TOP and END; below END+150 is left empty because WhatsApp draws the caption there.
+const M = 36, G = 14, IW = W - 2*M, TOP = 310, CW = Math.floor((IW - 3*G) / 4);
+let END = 1440;   // 1440 keeps the bottom free for the WhatsApp caption; 1740 fills the canvas
+const row = (n, y, h, x = M, w = IW) => { const tw = (w - (n-1)*G) / n; return Array.from({ length: n }, (_, i) => ({ x: x + i*(tw+G), y, w: tw, h })); };
+const col = (n, x, y, w, h) => { const th = (h - (n-1)*G) / n; return Array.from({ length: n }, (_, i) => ({ x, y: y + i*(th+G), w, h: th })); };
+const place = (small, big) => small.map((r, i) => ({ ...r, p: i })).concat({ ...big, p: 11, big: true });
+
+const LAYOUTS = {
+  grid11() {          // 4 top · 2+2 sides · 3 wide bottom
+    const CH = (END - TOP - 3*G) / 4, mid = TOP + CH + G, sides = [];
+    for (let i = 0; i < 2; i++) sides.push({ x: M, y: mid + i*(CH+G), w: CW, h: CH }, { x: W - M - CW, y: mid + i*(CH+G), w: CW, h: CH });
+    return place([...row(4, TOP, CH), ...sides, ...row(3, mid + 2*(CH+G), CH)], { x: M + CW + G, y: mid, w: 2*CW + G, h: 2*CH + G });
+  },
+  grid11flip() {      // 3 wide top · 2+2 sides · 4 bottom
+    const CH = (END - TOP - 3*G) / 4, mid = TOP + CH + G, sides = [];
+    for (let i = 0; i < 2; i++) sides.push({ x: M, y: mid + i*(CH+G), w: CW, h: CH }, { x: W - M - CW, y: mid + i*(CH+G), w: CW, h: CH });
+    return place([...row(3, TOP, CH), ...sides, ...row(4, mid + 2*(CH+G), CH)], { x: M + CW + G, y: mid, w: 2*CW + G, h: 2*CH + G });
+  },
+  gridCard() {        // original: grid of 11 + "1 YEAR" card in the last corner
+    const l = LAYOUTS.grid11(), CH = (END - TOP - 3*G) / 4, y = TOP + 3*(CH+G);
+    row(4, y, CH).slice(0, 3).forEach((r, i) => Object.assign(l[8 + i], r));
+    l.card = { x: W - M - CW, y, w: CW, h: CH };
+    return l;
+  },
+  heroTop() {         // big photo on top, 6 + 5 below
+    const RH = 210, bigH = END - TOP - 2*RH - 2*G;
+    return place([...row(6, TOP + bigH + G, RH), ...row(5, END - RH, RH)], { x: M, y: TOP, w: IW, h: bigH });
+  },
+  heroBottom() {      // 6 + 5 on top, big photo below
+    const RH = 210;
+    return place([...row(6, TOP, RH), ...row(5, TOP + RH + G, RH)], { x: M, y: TOP + 2*(RH+G), w: IW, h: END - TOP - 2*(RH+G) });
+  },
+  tall() {            // 3 left · 3 right · tall centre · 5 bottom
+    const BH = 230, midH = END - TOP - BH - G, cw = CW;
+    return place([...col(3, M, TOP, cw, midH), ...col(3, W - M - cw, TOP, cw, midH), ...row(5, END - BH, BH)],
+                 { x: M + cw + G, y: TOP, w: IW - 2*cw - 2*G, h: midH });
+  },
+  pano() {            // 4 top · 3 left · 3 right · 1 panoramic bottom
+    const TH = 230, BH = 250, midY = TOP + TH + G, midH = END - BH - G - midY;
+    return place([...row(4, TOP, TH), ...col(3, M, midY, CW, midH), ...col(3, W - M - CW, midY, CW, midH), { x: M, y: END - BH, w: IW, h: BH }],
+                 { x: M + CW + G, y: midY, w: IW - 2*CW - 2*G, h: midH });
+  },
+  film() {            // film strip of 6, big photo, film strip of 5
+    const RH = 190, band = 22, big = { x: M, y: TOP + RH + 2*band + G, w: IW, h: 0 };
+    big.h = END - RH - 2*band - G - big.y;
+    const l = place([...row(6, TOP + band, RH), ...row(5, END - band - RH, RH)], big);
+    l.bands = [[TOP, RH + 2*band], [END - RH - 2*band, RH + 2*band]];
+    return l;
+  },
+  polaroid() {        // grid11 cells turned into tilted polaroids
+    const tilt = [-5, 4, -3, 6, -4, 5, 3, -6, 4, -3, 5, -2];
+    return LAYOUTS.grid11().map((r, i) => ({ ...r, x: r.x + 14, y: r.y + 14, w: r.w - 28, h: r.h - 60, rot: tilt[i] * Math.PI / 180 }));
+  },
+};
+
+// ---------- themes ----------
+const BASE = { bg: '#fff6e9', title: '#c8902e', name: '#7a3e12', tag: '#9a6a3a', footer: '#7a3e12', date: '#c8902e',
+               pill: '#7a3e12', pillText: '#fff', border: '#fff', shadow: 'rgba(150,100,50,.35)', radius: 22,
+               titleFont: s => `bold ${s}px "Segoe Script", cursive`, titleSize: 66 };
+const theme = o => ({ ...BASE, ...o });
+
+function stars(color) {                     // deterministic sparkle field
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  d.fillStyle = color;
+  for (let i = 0; i < 140; i++) { d.globalAlpha = .3 + rnd()*.7; d.beginPath(); d.arc(rnd()*W, rnd()*H, rnd()*2.6 + .6, 0, 7); d.fill(); }
+  d.globalAlpha = 1;
+}
+
+const TEMPLATES = {
+  nursery:   { name: 'Nursery (teddy & toys)', layout: 'grid11',  theme: theme({ bg: '#f6eadc', title: '#2f5fa8', name: '#1b3a73', tag: '#5b6f94',
+               footer: '#1b3a73', date: '#2f5fa8', pill: '#1b3a73', shadow: 'rgba(60,50,40,.3)', image: 'assets/collage/nursery-bg.jpg',
+               titleW: 530, nameW: 590 }) },   // narrower heading so it sits between the hanging stars and the bunting
+  grid:      { name: 'Classic + 1 Year card', layout: 'gridCard', theme: theme({}) },
+  grid11:    { name: 'Classic Grid of 11',    layout: 'grid11',   theme: theme({}) },
+  royal:     { name: 'Royal Gold',            layout: 'grid11',   theme: theme({ bg: ['#5a1224', '#2a0610'], title: '#e8c170', name: '#f5d78e', tag: '#d9b88a',
+               footer: '#f5d78e', date: '#e8c170', pill: '#e8c170', pillText: '#2a0610', border: '#e8c170', shadow: 'rgba(0,0,0,.5)' }) },
+  babyblue:  { name: 'Baby Blue',             layout: 'grid11flip', theme: theme({ bg: ['#eef7ff', '#cfe6fb'], title: '#3a7bc8', name: '#1d3d6b', tag: '#4f6f94',
+               footer: '#1d3d6b', date: '#3a7bc8', pill: '#1d3d6b', shadow: 'rgba(30,70,120,.25)' }) },
+  garden:    { name: 'Garden Hero Top',       layout: 'heroTop',  theme: theme({ bg: ['#f1fbf4', '#d3efdd'], title: '#2f9e6b', name: '#1f5a40', tag: '#4d7d64',
+               footer: '#1f5a40', date: '#2f9e6b', pill: '#1f5a40', shadow: 'rgba(30,90,60,.25)' }) },
+  blush:     { name: 'Blush Hero Bottom',     layout: 'heroBottom', theme: theme({ bg: ['#fff3f6', '#ffd6e0'], title: '#e0607e', name: '#8a2340', tag: '#a85a6f',
+               footer: '#8a2340', date: '#e0607e', pill: '#8a2340', shadow: 'rgba(140,40,70,.25)' }) },
+  sunset:    { name: 'Sunset Tall',           layout: 'tall',     theme: theme({ bg: ['#fff4e0', '#ffcf9a'], title: '#e07a1f', name: '#7a2e0a', tag: '#9a5a2a',
+               footer: '#7a2e0a', date: '#e07a1f', pill: '#7a2e0a', radius: 30 }) },
+  lavender:  { name: 'Lavender Panorama',     layout: 'pano',     theme: theme({ bg: ['#f6f1ff', '#ddd0fa'], title: '#7b5cc4', name: '#3f2a7a', tag: '#6a5a96',
+               footer: '#3f2a7a', date: '#7b5cc4', pill: '#3f2a7a', shadow: 'rgba(70,40,130,.25)' }) },
+  film:      { name: 'Film Strip',            layout: 'film',     theme: theme({ bg: '#1b1b1f', title: '#f2c14e', name: '#ffffff', tag: '#bbbbbb',
+               footer: '#ffffff', date: '#f2c14e', pill: '#f2c14e', pillText: '#1b1b1f', border: '#ffffff', shadow: null, radius: 6, film: true }) },
+  polaroid:  { name: 'Polaroid Wall',         layout: 'polaroid', theme: theme({ bg: ['#eadbbd', '#d6bf95'], title: '#8a4b1a', name: '#4a2a10', tag: '#6e4a28',
+               footer: '#4a2a10', date: '#8a4b1a', shadow: 'rgba(60,35,10,.45)', polaroid: true }) },
+  minimal:   { name: 'Minimal White',         layout: 'pano',     theme: theme({ bg: '#ffffff', title: '#888888', name: '#111111', tag: '#777777',
+               footer: '#111111', date: '#888888', pill: '#111111', shadow: null, radius: 0, border: '#ffffff',
+               titleFont: s => `300 ${s}px "Segoe UI", sans-serif`, titleSize: 50 }) },
+  starry:    { name: 'Starry Night',          layout: 'tall',     theme: theme({ bg: ['#0f1c3f', '#24366e'], title: '#ffd36e', name: '#ffffff', tag: '#c9d4f2',
+               footer: '#ffffff', date: '#ffd36e', pill: '#ffd36e', pillText: '#0f1c3f', shadow: 'rgba(0,0,0,.5)', stars: '#ffffff' }) },
+  custom:    { name: 'Custom Background (upload)', layout: 'grid11', theme: theme({ bg: ['#2b2b33', '#111116'], title: '#ffd36e', name: '#ffffff', tag: '#eeeeee',
+               footer: '#ffffff', date: '#ffd36e', pill: '#ffffff', pillText: '#222222', shadow: 'rgba(0,0,0,.5)' }) },
+};
+let bgImg = new Image(); const dimEl = document.getElementById('dim');   // uploaded background, drawn on every template
+const bgParam = new URLSearchParams(location.search).get('bg');   // e.g. collage.html?bg=assets/collage/nursery-bg.jpg
+if (bgParam) { bgImg.onload = draw; bgImg.src = bgParam; }
+
+// ---------- background patterns (drawn over the background colour, under the photos) ----------
+const PARTY = ['#f25c7a', '#f2c14e', '#4fb3e8', '#6cc56a', '#b07be0'];
+const PATTERNS = {
+  confetti(th, rnd) {
+    for (let i = 0; i < 170; i++) {
+      d.save(); d.translate(rnd()*W, rnd()*H); d.rotate(rnd()*7); d.globalAlpha = .8; d.fillStyle = PARTY[i % 5];
+      if (i % 3) d.fillRect(-10, -4, 20, 8); else { d.beginPath(); d.arc(0, 0, 6, 0, 7); d.fill(); }
+      d.restore();
+    }
+  },
+  balloons(th, rnd) {
+    for (let i = 0; i < 18; i++) {
+      const x = rnd()*W, y = rnd()*H, r = 36 + rnd()*26;
+      d.globalAlpha = .55; d.strokeStyle = th.tag; d.lineWidth = 2;
+      d.beginPath(); d.moveTo(x, y + r*1.2); d.quadraticCurveTo(x + 14, y + r*2, x - 6, y + r*2.9); d.stroke();
+      d.fillStyle = PARTY[i % 5]; d.beginPath(); d.ellipse(x, y, r, r*1.2, 0, 0, 7); d.fill();
+      d.fillStyle = '#fff'; d.globalAlpha = .35; d.beginPath(); d.ellipse(x - r*.35, y - r*.45, r*.16, r*.3, .5, 0, 7); d.fill();
+    }
+  },
+  dots(th) {
+    d.fillStyle = th.title; d.globalAlpha = .16;
+    for (let y = 30, n = 0; y < H; y += 60, n++) for (let x = n % 2 ? 60 : 30; x < W; x += 60) { d.beginPath(); d.arc(x, y, 9, 0, 7); d.fill(); }
+  },
+  stripes(th) {
+    d.strokeStyle = th.title; d.globalAlpha = .12; d.lineWidth = 28; d.beginPath();
+    for (let x = -H; x < W; x += 84) { d.moveTo(x, 0); d.lineTo(x + H, H); }
+    d.stroke();
+  },
+  sparkle(th) { stars(th.title); },
+  bokeh(th, rnd) {
+    for (let i = 0; i < 46; i++) { d.globalAlpha = .08 + rnd()*.1; d.fillStyle = PARTY[i % 5]; d.beginPath(); d.arc(rnd()*W, rnd()*H, 40 + rnd()*130, 0, 7); d.fill(); }
+  },
+  sunburst(th) {
+    const cx = W/2, cy = 180, R = 2400, n = 28; d.fillStyle = th.title; d.globalAlpha = .1;
+    for (let i = 0; i < n; i += 2) { d.beginPath(); d.moveTo(cx, cy); d.arc(cx, cy, R, i*2*Math.PI/n, (i+1)*2*Math.PI/n); d.fill(); }
+  },
+  stars(th, rnd) {
+    d.fillStyle = th.title; d.globalAlpha = .45;
+    scatter(75, rnd, () => { d.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? 9 : 22, a = k*Math.PI/5 - Math.PI/2; d.lineTo(r*Math.cos(a), r*Math.sin(a)); } d.fill(); });
+  },
+  crowns(th, rnd) {
+    d.fillStyle = th.title; d.globalAlpha = .42;
+    scatter(48, rnd, () => {
+      d.beginPath(); [[-24, 14], [-28, -12], [-12, 0], [0, -20], [12, 0], [28, -12], [24, 14]].forEach(([x, y]) => d.lineTo(x, y)); d.fill();
+      [[-28, -12], [0, -20], [28, -12]].forEach(([x, y]) => { d.beginPath(); d.arc(x, y, 4.5, 0, 7); d.fill(); });
+    });
+  },
+  hearts(th, rnd) {
+    d.globalAlpha = .5;
+    scatter(60, rnd, i => {
+      d.fillStyle = ['#f25c7a', '#f7a1b5', '#e0405f'][i % 3]; d.beginPath(); d.moveTo(0, 18);
+      d.bezierCurveTo(-34, -6, -14, -30, 0, -10); d.bezierCurveTo(14, -30, 34, -6, 0, 18); d.fill();
+    });
+  },
+  clouds(th, rnd) {
+    d.fillStyle = th.title; d.globalAlpha = .2;
+    scatter(24, rnd, () => { d.beginPath(); [[-38, 8, 26], [-8, -10, 36], [30, 4, 28], [0, 14, 30]].forEach(([x, y, r]) => { d.moveTo(x + r, y); d.arc(x, y, r, 0, 7); }); d.fill(); }, 0);
+  },
+  waves(th) {
+    d.strokeStyle = th.title; d.globalAlpha = .18; d.lineWidth = 5;
+    for (let y = 20; y < H; y += 64) { d.beginPath(); for (let x = 0; x <= W; x += 12) d.lineTo(x, y + 14*Math.sin(x/38)); d.stroke(); }
+  },
+  zigzag(th) {
+    d.strokeStyle = th.title; d.globalAlpha = .14; d.lineWidth = 12; d.lineJoin = 'miter';
+    for (let y = 10; y < H + 40; y += 84) { d.beginPath(); for (let x = -40, k = 0; x <= W + 40; x += 40, k++) d.lineTo(x, y + (k % 2 ? -32 : 0)); d.stroke(); }
+  },
+  teddy(th, rnd) { emoji(['🧸'], 46, rnd); },
+  toys(th, rnd) { emoji(['🧸', '🚗', '🎈', '⚽', '🚂', '🦆', '🧩', '🪀', '🎁', '🚀'], 60, rnd); },
+  checks(th) {
+    d.fillStyle = th.title; d.globalAlpha = .08;
+    for (let x = 0; x < W; x += 120) d.fillRect(x, 0, 60, H);
+    for (let y = 0; y < H; y += 120) d.fillRect(0, y, W, 60);
+  },
+};
+// colour emoji from the system font (Segoe UI Emoji on Windows), scattered and slightly faded
+function emoji(list, n, rnd) {
+  d.font = '64px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; d.textAlign = 'center'; d.textBaseline = 'middle'; d.globalAlpha = .55;
+  scatter(n, rnd, i => d.fillText(list[i % list.length], 0, 0));
+}
+// n shapes at random spots, each tilted and scaled; fn draws one shape around (0,0)
+function scatter(n, rnd, fn, tilt = .9) {
+  for (let i = 0; i < n; i++) {
+    const x = rnd()*W, y = rnd()*H;
+    if (Math.abs(x - W/2) < 470 && ((y > 20 && y < 300) || (y > END + 20 && y < END + 170))) continue;   // keep shapes off the title and footer text
+    d.save(); d.translate(x, y); d.rotate((rnd() - .5)*tilt); const k = .6 + rnd()*.9; d.scale(k, k); fn(i); d.restore();
+  }
+}
+const patEl = document.getElementById('pat');
+patEl.value = new URLSearchParams(location.search).get('pat') ?? patEl.value;   // e.g. collage.html?pat=crowns#royal
+function pattern(th) {
+  const f = PATTERNS[patEl.value]; if (!f) return;
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // deterministic, so the export matches the preview
+  d.save(); f(th, rnd); d.restore();
+}
+
+const tplEl = document.getElementById('tpl');
+for (const [id, t] of Object.entries(TEMPLATES)) tplEl.add(new Option(t.name, id));
+if (TEMPLATES[location.hash.slice(1)]) tplEl.value = location.hash.slice(1);   // e.g. collage.html#royal
+let T, sel = null;
+function useTemplate(id) { const t = TEMPLATES[id]; T = { theme: t.theme, slots: LAYOUTS[t.layout]() }; }
+useTemplate(tplEl.value);
+
+// ---------- drawing ----------
+// cover-fit with zoom; ox/oy (0..1) choose which part of the overflow is visible
+function geom(s) {
+  const ph = photos[s.p], { naturalWidth: iw, naturalHeight: ih } = ph.img;
+  const k = Math.max(s.w/iw, s.h/ih) * ph.zoom, dw = iw*k, dh = ih*k;
+  return { dw, dh, dx: (s.w - dw)*ph.ox, dy: (s.h - dh)*ph.oy };
+}
+function rr(x, y, w, h, r) { d.beginPath(); d.roundRect(x, y, w, h, r); }
+
+function drawSlot(s) {
+  const ph = photos[s.p], th = T.theme, r = th.polaroid ? 0 : s.big && th.radius ? th.radius + 6 : th.radius;
+  const cx = s.x + s.w/2, cy = s.y + s.h/2;
+  d.save();
+  if (s.rot) { d.translate(cx, cy); d.rotate(s.rot); d.translate(-cx, -cy); }
+  d.save();
+  if (th.shadow) { d.shadowColor = th.shadow; d.shadowBlur = 20; d.shadowOffsetY = 6; }
+  d.fillStyle = th.polaroid ? '#fffdf8' : th.border;
+  if (th.polaroid) d.fillRect(s.x - 14, s.y - 14, s.w + 28, s.h + 60); else { rr(s.x, s.y, s.w, s.h, r); d.fill(); }
+  d.restore();
+  if (ph.img.naturalWidth) { d.save(); rr(s.x, s.y, s.w, s.h, r); d.clip(); const g = geom(s); d.drawImage(ph.img, s.x + g.dx, s.y + g.dy, g.dw, g.dh); d.restore(); }
+  if (!th.polaroid) { rr(s.x, s.y, s.w, s.h, r); d.lineWidth = th.film ? 3 : 5; d.strokeStyle = th.border; d.stroke(); }
+  {
+    const fs = s.w < 180 ? 20 : 24;                    // month tag: on the photo, or in the white strip of a polaroid
+    d.font = `600 ${fs}px "Segoe UI", sans-serif`; const tw = d.measureText(ph.label).width, ly = s.y + s.h + (th.polaroid ? 23 : -28);
+    rr(cx - tw/2 - 12, ly - 17, tw + 24, 34, 17); d.fillStyle = th.pill; d.fill();
+    d.fillStyle = th.pillText; d.fillText(ph.label, cx, ly + 1);
+  }
+  if (s === sel) { rr(s.x - 5, s.y - 5, s.w + 10, s.h + 10, r + 4); d.lineWidth = 6; d.strokeStyle = '#2e86ff'; d.setLineDash([14, 8]); d.stroke(); d.setLineDash([]); }
+  d.restore();
+}
+
+function fitText(str, font, size, y, color, maxW = W - 80) {
+  do d.font = font(size); while (d.measureText(str).width > maxW && --size > 16);
+  if (bgImg.naturalWidth) {                             // over an uploaded image: halo in the opposite tone so any text colour stays readable
+    const n = parseInt(color.slice(1), 16), light = (n >> 16)*.3 + (n >> 8 & 255)*.59 + (n & 255)*.11 > 140;
+    d.lineJoin = 'round'; d.lineWidth = Math.max(6, size / 6); d.strokeStyle = light ? 'rgba(0,0,0,.7)' : 'rgba(255,255,255,.85)';
+    d.strokeText(str, W/2, y);
+  }
+  d.fillStyle = color; d.fillText(str, W/2, y);
+}
+
+function draw(hideSel) {
+  const keep = sel; if (hideSel === true) sel = null;
+  const th = T.theme, l = T.slots;
+  if (Array.isArray(th.bg)) { const g = d.createLinearGradient(0, 0, 0, H); g.addColorStop(0, th.bg[0]); g.addColorStop(1, th.bg[1]); d.fillStyle = g; }
+  else d.fillStyle = th.bg;
+  if (bgColor) d.fillStyle = bgColor;
+  d.fillRect(0, 0, W, H);
+  if (th.image) {                                       // themes with their own artwork: no colour override, no pattern on top
+    th.img ||= Object.assign(new Image(), { onload: draw, src: th.image });
+    if (th.img.naturalWidth) d.drawImage(th.img, 0, 0, W, H);
+  } else pattern(th);
+  if (bgImg.naturalWidth) {                             // uploaded image wins on every template: cover-fit, then lighten/darken for readable text
+    const k = Math.max(W / bgImg.naturalWidth, H / bgImg.naturalHeight), bw = bgImg.naturalWidth * k, bh = bgImg.naturalHeight * k;
+    d.drawImage(bgImg, (W - bw) / 2, (H - bh) / 2, bw, bh);
+    const v = +dimEl.value; d.fillStyle = v < 0 ? `rgba(255,255,255,${-v})` : `rgba(0,0,0,${v})`; d.fillRect(0, 0, W, H);
+  }
+  if (th.stars) stars(th.stars);
+  d.textAlign = 'center'; d.textBaseline = 'middle';
+  fitText(text.title, th.titleFont, th.titleSize, 80, th.title, th.titleW);
+  fitText(text.name, s => `bold ${s}px Georgia, serif`, 120, 180, th.name, th.nameW);
+  fitText(text.tag, s => `${s}px "Segoe UI", sans-serif`, 32, 255, th.tag);
+  if (l.bands) l.bands.forEach(([y, h]) => {            // film strip with sprocket holes
+    d.fillStyle = '#000'; d.fillRect(0, y, W, h); d.fillStyle = '#1b1b1f';
+    for (let x = 14; x < W; x += 44) { rr(x, y + 5, 22, 12, 3); d.fill(); rr(x, y + h - 17, 22, 12, 3); d.fill(); }
+  });
+  if (l.card) {
+    const { x, y, w, h } = l.card;
+    rr(x, y, w, h, th.radius); d.fillStyle = th.title; d.fill();
+    d.fillStyle = '#fff'; d.font = 'bold 150px Georgia, serif'; d.fillText('1', x + w/2, y + h*.4);
+    d.font = '600 40px "Segoe UI", sans-serif'; d.fillText('YEAR', x + w/2, y + h*.77);
+  }
+  l.forEach(drawSlot);
+  fitText(text.footer, s => `bold ${s}px "Segoe Script", cursive`, 58, END + 70, th.footer);
+  fitText(text.date, s => `600 ${s}px "Segoe UI", sans-serif`, 34, END + 125, th.date);
+  sel = keep;
+}
+
+// ---------- interaction ----------
+const pt = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+const unrot = (s, [px, py]) => {               // point into the slot's un-rotated frame
+  if (!s.rot) return [px, py];
+  const cx = s.x + s.w/2, cy = s.y + s.h/2, co = Math.cos(-s.rot), si = Math.sin(-s.rot);
+  return [cx + (px-cx)*co - (py-cy)*si, cy + (px-cx)*si + (py-cy)*co];
+};
+const hit = p => T.slots.slice().reverse().find(s => { const [x, y] = unrot(s, p); return x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h; });
+const clamp = v => Math.min(1, Math.max(0, v));
+const zoomEl = document.getElementById('zoom'), selEl = document.getElementById('sel');
+const P = () => photos[sel.p];
+
+function select(s) {
+  sel = s || null;
+  selEl.textContent = sel ? `Selected: ${P().label}` : 'Click a photo to select it';
+  if (sel) zoomEl.value = P().zoom;
+  draw();
+}
+
+let drag = null;
+c.addEventListener('pointerdown', e => {
+  const s = hit(pt(e)); select(s); if (!s) return;
+  drag = { p: unrot(s, pt(e)) }; c.setPointerCapture(e.pointerId); c.style.cursor = 'grabbing';
+});
+c.addEventListener('pointermove', e => {
+  if (!drag || !sel) return;
+  const p = unrot(sel, pt(e)), g = geom(sel), ph = P();
+  if (g.dw > sel.w) ph.ox = clamp(ph.ox - (p[0] - drag.p[0]) / (g.dw - sel.w));
+  if (g.dh > sel.h) ph.oy = clamp(ph.oy - (p[1] - drag.p[1]) / (g.dh - sel.h));
+  drag.p = p; draw();
+});
+c.addEventListener('pointerup', () => { drag = null; c.style.cursor = 'grab'; });
+c.addEventListener('wheel', e => {
+  const s = hit(pt(e)); if (!s) return; e.preventDefault();
+  if (s !== sel) select(s);
+  const ph = P(); ph.zoom = Math.min(3, Math.max(1, ph.zoom * (e.deltaY < 0 ? 1.06 : 1/1.06))); zoomEl.value = ph.zoom; draw();
+}, { passive: false });
+
+zoomEl.oninput = () => { if (sel) { P().zoom = +zoomEl.value; draw(); } };
+document.getElementById('reset').onclick = () => { if (sel) { Object.assign(P(), { zoom: 1, ox: .5, oy: .35 }); zoomEl.value = 1; draw(); } };
+const file = document.getElementById('file');
+document.getElementById('replace').onclick = () => sel ? file.click() : alert('Select a photo first');
+file.onchange = () => {
+  if (!sel || !file.files[0]) return;
+  const ph = P(); Object.assign(ph, { zoom: 1, ox: .5, oy: .35 }); zoomEl.value = 1;
+  ph.img = new Image(); ph.img.onload = draw; ph.img.src = URL.createObjectURL(file.files[0]); file.value = '';
+};
+const bgFile = document.getElementById('bgFile');
+document.getElementById('bgBtn').onclick = () => bgFile.click();
+document.getElementById('bgClear').onclick = () => { bgImg = new Image(); draw(); };
+bgFile.onchange = () => {
+  if (!bgFile.files[0]) return;
+  bgImg.onload = draw;
+  bgImg.src = URL.createObjectURL(bgFile.files[0]); bgFile.value = '';
+};
+dimEl.oninput = patEl.onchange = () => draw();
+let bgColor = null;   // user-picked override of the template background
+document.getElementById('bgCol').oninput = e => { bgColor = e.target.value; draw(); };
+document.getElementById('cap').onchange = e => { END = e.target.checked ? 1440 : 1740; useTemplate(tplEl.value); select(null); };
+tplEl.onchange = () => { bgColor = null; useTemplate(tplEl.value); select(null); };
+document.querySelectorAll('[data-k]').forEach(inp => { inp.value = text[inp.dataset.k]; inp.oninput = () => { text[inp.dataset.k] = inp.value; draw(); }; });
+document.getElementById('dl').onclick = () => {
+  draw(true);
+  const a = document.createElement('a');
+  a.download = `krishiv-whatsapp-status-${tplEl.value}.jpg`; a.href = c.toDataURL('image/jpeg', .92); a.click();
+  draw();
+};
+document.fonts.ready.then(draw);
+</script>
+</body>
+</html>

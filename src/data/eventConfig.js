@@ -75,7 +75,7 @@ export const eventConfig = {
     { src: '/assets/gallery/month-09.jpg', month: 9, category: '9 Months', date: 'Aug 2026', alt: 'Krishiv the little artist with paints at 9 months', fit: 'contain' },
     { src: '/assets/gallery/month-10.jpg', month: 10, category: '10 Months', date: 'Sep 2026', alt: 'Dr. Sri Krishiv with a doctor kit at 10 months', fit: 'contain' },
     { src: '/assets/gallery/month-11.jpg', month: 11, category: '11 Months', date: 'Oct 2026', alt: 'Krishiv the little cricketer at 11 months', fit: 'contain' },
-    { src: '', month: 12, category: '1 Year', date: 'Nov 2026', alt: 'Krishiv at 1 year' },
+    { src: '/assets/gallery/month-12.jpg', month: 12, category: '1 Year', date: 'Nov 2026', alt: 'Krishiv crawling on the grass in a maroon sweater at 1 year', fit: 'contain' },
   ],
   // Optional memory videos: { src: "/assets/gallery/clip.mp4", poster: "", title: "" }
   videos: [],
